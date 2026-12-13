@@ -1,7 +1,7 @@
 # Bio-Inspired Design Atlas
 
 A community-curated database + discussion board + interactive map for bio-inspired
-robotics papers, built around the taxonomy in **Zhang, Ting & Moore (2026),
+robotics papers, built around the taxonomy in **Zhang, Ting & Moore (2027),
 *"Justifying bio-inspired robotics research: A taxonomy of strategies."***
 
 People can **submit papers**, propose an **initial classification with a

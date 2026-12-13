@@ -1,7 +1,7 @@
 /* ============================================================================
  * data.js — Taxonomy definitions and seed papers
  *
- * The taxonomy follows Zhang, Ting & Moore (2026), "Justifying bio-inspired
+ * The taxonomy follows Zhang, Ting & Moore (2027), "Justifying bio-inspired
  * robotics research: A taxonomy of strategies."
  *
  * Plot axes (Fig. 2 of the paper):
