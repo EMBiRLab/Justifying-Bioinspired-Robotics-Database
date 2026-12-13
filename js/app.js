@@ -105,7 +105,7 @@
   }
 
   // ---- app state ----------------------------------------------------------
-  const S = { papers: [], selectedId: null, filter: "all" };
+  const S = { papers: [], selectedId: null, filter: "all", matches: [] };
 
   const els = {
     plot: document.getElementById("bid-plot"),
@@ -281,7 +281,12 @@
     // Fetch everything BEFORE touching the DOM so the build is synchronous.
     const comments = await store.getComments(p.id);
     const suggestions = await store.getSuggestions(p.id);
+    const authorships = await store.getAuthorships(p.id); // null => not set up
     if (myToken !== detailRenderToken) return;
+    // Who is a verified author? Keyed by user id (shared) or name (local).
+    const verified = new Set((authorships || []).filter((a) => a.verified).map((a) => a.userId));
+    const authorKey = (item) => (store.supportsAuth ? item.authorId : item.author);
+    const isAuthor = (item) => verified.has(authorKey(item));
 
     clear(els.side);
     els.side.appendChild(h("button", { class: "bid-back", text: "← All papers", onclick: () => selectPaper(null) }));
@@ -298,6 +303,11 @@
       els.side.appendChild(h("p", { style: "margin:4px 0 0" }, [
         h("button", { class: "bid-linkbtn", text: "✎ Edit this submission", onclick: () => openEditPaperModal(p) }),
       ]));
+    }
+
+    if (authorships) {
+      const row = buildAuthorStatus(p.id, authorships);
+      if (row) els.side.appendChild(row);
     }
 
     // --- community position box ---
@@ -323,6 +333,12 @@
         "Mean position from " + p.suggestionCount + " classification" + (p.suggestionCount === 1 ? "" : "s") +
         ": " + xd + " contribution, " + yd + " engagement with biology." }));
     }
+    const fromAuthors = suggestions.filter(isAuthor).length;
+    if (fromAuthors) {
+      box.appendChild(h("div", { class: "bid-hint", text:
+        "★ " + fromAuthors + " from verified author" + (fromAuthors === 1 ? "" : "s") +
+        ", counted " + BID.AUTHOR_WEIGHT + "× in the position and category totals." }));
+    }
     els.side.appendChild(box);
 
     // --- comments ---
@@ -331,7 +347,7 @@
     const sgByComment = {};
     suggestions.forEach((s) => { if (s.commentId) sgByComment[s.commentId] = s; });
 
-    wrap.appendChild(renderCommentTree(comments, sgByComment, p.id));
+    wrap.appendChild(renderCommentTree(comments, sgByComment, p.id, isAuthor));
 
     // add root comment form
     wrap.appendChild(h("h3", { text: "Add to the discussion" }));
@@ -347,7 +363,7 @@
     return s;
   }
 
-  function renderCommentTree(comments, sgByComment, paperId) {
+  function renderCommentTree(comments, sgByComment, paperId, isAuthor) {
     const byParent = {};
     comments.forEach((c) => {
       const k = c.parentId || "root";
@@ -363,9 +379,11 @@
       container.appendChild(h("div", { class: "bid-empty", text: "No comments yet. Start the conversation." }));
     }
     function renderNode(c) {
-      const node = h("div", { class: "bid-comment" });
+      const byAuthor = !c.deleted && isAuthor(c);
+      const node = h("div", { class: "bid-comment" + (byAuthor ? " is-paper-author" : "") });
       node.appendChild(h("div", { class: "bid-comment-head" }, [
         h("span", { class: "bid-comment-author", text: c.author || "anonymous" }),
+        byAuthor ? h("span", { class: "bid-author-badge", title: "Verified author of this paper", text: "★ Paper author" }) : null,
         h("span", { text: "· " + fmtDate(c.createdAt) }),
       ]));
 
@@ -484,6 +502,80 @@
     const xd = x < 0.4 ? "science-leaning" : x > 0.6 ? "engineering-leaning" : "balanced";
     const yd = y < 0.4 ? "low bio" : y > 0.66 ? "high bio" : "moderate bio";
     return xd + ", " + yd;
+  }
+
+  // ---- authorship ---------------------------------------------------------
+  // Yes / No buttons for one matched paper.
+  function authorAnswer(paperId) {
+    const msg = h("span", { class: "bid-error" });
+    const yes = h("button", { class: "bid-btn bid-btn-primary", text: "Yes, I'm an author" });
+    const no = h("button", { class: "bid-btn bid-btn-ghost", text: "No, not me" });
+    async function answer(action) {
+      yes.disabled = no.disabled = true;
+      try {
+        const status = await action();
+        if (status === "no_match" || status === "lookup_failed") throw new Error(status);
+        await refresh();
+      } catch (e) {
+        yes.disabled = no.disabled = false;
+        msg.textContent = "Could not save. Please try again.";
+      }
+    }
+    yes.addEventListener("click", () => answer(() => store.claimAuthorship(paperId)));
+    no.addEventListener("click", () => answer(() => store.declineAuthorship(paperId)));
+    return h("span", { class: "bid-author-answer" }, [yes, no, msg]);
+  }
+
+  // Banner listing every paper we think the signed-in person wrote.
+  function renderAuthorPrompts() {
+    let host = document.getElementById("bid-author-prompts");
+    if (!host) {
+      host = h("div", { id: "bid-author-prompts" });
+      els.backendNote.parentNode.insertBefore(host, els.backendNote.nextSibling);
+    }
+    clear(host);
+    S.matches.forEach((m) => {
+      host.appendChild(h("div", { class: "bid-author-prompt" }, [
+        h("span", {}, [
+          document.createTextNode("★ Are you an author of "),
+          h("button", { class: "bid-linkbtn", text: m.label, title: m.title, onclick: () => selectPaper(m.paperId) }),
+          document.createTextNode("? Your classification would count " + BID.AUTHOR_WEIGHT + "×."),
+        ]),
+        authorAnswer(m.paperId),
+      ]));
+    });
+  }
+
+  // The line on a paper's page: confirm, or change an earlier answer.
+  function buildAuthorStatus(paperId, authorships) {
+    const me = store.supportsAuth ? voterId() : currentUser();
+    if (!me || me === "anonymous") return null; // signed out
+    const mine = authorships.find((a) => a.userId === me);
+    const row = h("p", { class: "bid-author-claim" });
+    if (!mine) {
+      if (!S.matches.some((m) => m.paperId === paperId)) return null;
+      row.appendChild(h("span", { class: "bid-hint", text: "★ Are you an author of this paper? " }));
+      row.appendChild(authorAnswer(paperId));
+      return row;
+    }
+    const action = mine.verified
+      ? { text: "★ You're a verified author of this paper. ", link: "That's not me", run: () => store.declineAuthorship(paperId) }
+      : { text: "You said you're not an author of this paper. ", link: "Actually, I am", run: () => store.claimAuthorship(paperId) };
+    row.appendChild(h("span", { class: "bid-hint", text: action.text }));
+    const btn = h("button", { class: "bid-linkbtn", text: action.link });
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        const status = await action.run();
+        if (status === "no_match" || status === "lookup_failed") {
+          row.appendChild(h("span", { class: "bid-error", text: " Your sign-in name doesn't match the author list." }));
+          return;
+        }
+        await refresh();
+      } catch (e) { btn.disabled = false; row.appendChild(h("span", { class: "bid-error", text: " Could not save." })); }
+    });
+    row.appendChild(btn);
+    return row;
   }
 
   // ---- comment form -------------------------------------------------------
@@ -624,6 +716,11 @@
       // Live duplicate check against the database right before inserting.
       const existing = store.findPaperByDoi ? await store.findPaperByDoi(doi) : null;
       if (existing) { submit.disabled = false; return setErrNode(dupNode(existing)); }
+
+      // Same title under a different (or missing) DOI is still a duplicate.
+      const squash = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+      const sameTitle = S.papers.find((p) => p.title && squash(p.title) === squash(ttl));
+      if (sameTitle) { submit.disabled = false; return setErrNode(dupNode(sameTitle)); }
 
       const yr = year.value ? Number(year.value) : null;
       const authorCount = lastLookup && lastLookup.doi === doi ? lastLookup.authorCount : null;
@@ -792,7 +889,8 @@
   }
 
   async function refresh() {
-    S.papers = await store.getPapers();
+    [S.papers, S.matches] = await Promise.all([store.getPapers(), store.getAuthorMatches()]);
+    renderAuthorPrompts();
     renderPlot();
     renderSide();
     updateStorageNote();

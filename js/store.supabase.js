@@ -187,6 +187,41 @@
         }));
       },
 
+      // ---- authorship -----------------------------------------------------
+      // Returns null if the authorships table hasn't been created yet, so the
+      // UI can simply hide the feature.
+      async getAuthorships(paperId) {
+        const { data, error } = await client
+          .from("authorships").select("*").eq("paper_id", paperId);
+        if (error) return null;
+        return (data || []).map((a) => ({
+          userId: a.user_id, verified: !!a.verified, declined: !!a.declined,
+        }));
+      },
+
+      // Papers listing the signed-in user as an author, not yet answered.
+      async getAuthorMatches() {
+        if (!identity) return [];
+        const { data, error } = await client.rpc("my_author_matches");
+        if (error) return [];
+        return (data || []).map((m) => ({ paperId: m.paper_id, label: m.label, title: m.title || "" }));
+      },
+
+      // Returns 'verified', 'no_match' or 'lookup_failed'.
+      async claimAuthorship(paperId) {
+        requireUser();
+        const { data, error } = await client.rpc("claim_authorship", { p_paper_id: paperId });
+        if (error) throw error;
+        return data;
+      },
+
+      async declineAuthorship(paperId) {
+        requireUser();
+        const { error } = await client.rpc("decline_authorship", { p_paper_id: paperId });
+        if (error) throw error;
+        return true;
+      },
+
       // ---- writes (all require a signed-in user; RLS enforces ownership) --
       async addPaper(data) {
         const u = requireUser();

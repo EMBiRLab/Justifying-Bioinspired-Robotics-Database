@@ -152,12 +152,12 @@
       "Early pneumatic artificial muscle actuator."),
     p("kim2008", "Kim et al. (2008)", 2008, ["mechanistic"], 0.58, 0.70,
       "Stickybot — gecko adhesion-inspired climbing robot."),
-    p("asbeck2006", "Asbeck et al. (2006)", 2006, ["mechanistic"], 0.60, 0.66,
-      "Directional dry-adhesion climbing inspired by gecko/insect attachment."),
+    p("kim2005", "Kim et al. (2005)", 2005, ["mechanistic"], 0.60, 0.66,
+      "SpinybotII — wall climbing with compliant microspines, inspired by insect attachment."),
     p("ramezani2017", "Ramezani et al. (2017)", 2017, ["mechanistic", "reductionist"], 0.64, 0.74,
       "Bat Bot — flapping-wing MAV replicating bat wing kinematics."),
-    p("lynch2002", "Lynch et al. (2002)", 2002, ["mechanistic"], 0.52, 0.70,
-      "Mechanism-informed legged/limbed design."),
+    p("lynch2022", "Lynch et al. (2022)", 2022, ["mechanistic"], 0.52, 0.70,
+      "Flapping-wing actuation inspired by asynchronous insect flight muscle."),
 
     // --- Reductionist Biomimicry ---
     p("niikura2022", "Niikura et al. (2022)", 2022, ["reductionist"], 0.72, 0.66,
@@ -203,6 +203,9 @@
   ];
 
   global.BID = global.BID || {};
+  // Verified authors' classifications count this many times.
+  // Keep in step with supabase/authors.sql.
+  global.BID.AUTHOR_WEIGHT = 3;
   global.BID.AXES = AXES;
   global.BID.CATEGORIES = CATEGORIES;
   global.BID.CATEGORY_BY_ID = CATEGORY_BY_ID;

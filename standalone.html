@@ -323,6 +323,31 @@ body {
   color: var(--ink-soft);
 }
 .bid-comment-author { font-weight: 600; color: var(--ink); }
+.bid-comment.is-paper-author {
+  border-left: 3px solid #c98a00;
+  background: #fff8e6;
+  border-radius: 0 6px 6px 0;
+}
+.bid-author-badge {
+  font-weight: 600;
+  color: #6b4a00;
+  background: #ffe8a8;
+  border-radius: 10px;
+  padding: 1px 8px;
+}
+.bid-author-claim { margin: 4px 0 0; }
+.bid-author-prompt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  background: #fff8e6;
+  border-bottom: 1px solid #ffe8a8;
+  font-size: 14px;
+}
+.bid-author-answer { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .bid-comment-body { font-size: 14px; margin: 4px 0; white-space: pre-wrap; word-break: break-word; }
 .bid-edit-form { margin: 4px 0; }
 .bid-edit-textarea {
@@ -713,12 +738,12 @@ body {
       "Early pneumatic artificial muscle actuator."),
     p("kim2008", "Kim et al. (2008)", 2008, ["mechanistic"], 0.58, 0.70,
       "Stickybot — gecko adhesion-inspired climbing robot."),
-    p("asbeck2006", "Asbeck et al. (2006)", 2006, ["mechanistic"], 0.60, 0.66,
-      "Directional dry-adhesion climbing inspired by gecko/insect attachment."),
+    p("kim2005", "Kim et al. (2005)", 2005, ["mechanistic"], 0.60, 0.66,
+      "SpinybotII — wall climbing with compliant microspines, inspired by insect attachment."),
     p("ramezani2017", "Ramezani et al. (2017)", 2017, ["mechanistic", "reductionist"], 0.64, 0.74,
       "Bat Bot — flapping-wing MAV replicating bat wing kinematics."),
-    p("lynch2002", "Lynch et al. (2002)", 2002, ["mechanistic"], 0.52, 0.70,
-      "Mechanism-informed legged/limbed design."),
+    p("lynch2022", "Lynch et al. (2022)", 2022, ["mechanistic"], 0.52, 0.70,
+      "Flapping-wing actuation inspired by asynchronous insect flight muscle."),
 
     // --- Reductionist Biomimicry ---
     p("niikura2022", "Niikura et al. (2022)", 2022, ["reductionist"], 0.72, 0.66,
@@ -764,6 +789,9 @@ body {
   ];
 
   global.BID = global.BID || {};
+  // Verified authors' classifications count this many times.
+  // Keep in step with supabase/authors.sql.
+  global.BID.AUTHOR_WEIGHT = 3;
   global.BID.AXES = AXES;
   global.BID.CATEGORIES = CATEGORIES;
   global.BID.CATEGORY_BY_ID = CATEGORY_BY_ID;
@@ -899,16 +927,21 @@ body {
   function decoratePaper(paper) {
     const sgs = state.suggestions.filter((s) => s.paperId === paper.id);
     const n = sgs.length;
+    const authors = new Set((state.authorships || [])
+      .filter((a) => a.paperId === paper.id && a.verified)
+      .map((a) => a.userId));
+    const weight = (s) => (authors.has(s.author) ? global.BID.AUTHOR_WEIGHT : 1);
     let position = null;
     if (n > 0) {
-      const sx = sgs.reduce((a, s) => a + clamp01(s.x), 0);
-      const sy = sgs.reduce((a, s) => a + clamp01(s.y), 0);
-      position = { x: sx / n, y: sy / n };
+      const total = sgs.reduce((a, s) => a + weight(s), 0);
+      const sx = sgs.reduce((a, s) => a + clamp01(s.x) * weight(s), 0);
+      const sy = sgs.reduce((a, s) => a + clamp01(s.y) * weight(s), 0);
+      position = { x: sx / total, y: sy / total };
     }
     const tally = {};
     sgs.forEach((s) => {
       (s.categories || []).forEach((cid) => {
-        tally[cid] = (tally[cid] || 0) + 1;
+        tally[cid] = (tally[cid] || 0) + weight(s);
       });
     });
     // Order categories by the paper.js declaration order for stable tie-breaks.
@@ -1155,6 +1188,17 @@ body {
       persist();
       return defer(true);
     },
+
+    async getAuthorships(paperId) {
+      load();
+      return defer((state.authorships || [])
+        .filter((a) => a.paperId === paperId)
+        .map((a) => ({ userId: a.userId, verified: !!a.verified, declined: !!a.declined })));
+    },
+    // Authorship needs a real sign-in, so the offline build never matches.
+    async getAuthorMatches() { return defer([]); },
+    async claimAuthorship() { return defer("no_match"); },
+    async declineAuthorship() { return defer(true); },
 
     async resetToSeed() {
       state = seedState();
@@ -1576,7 +1620,7 @@ body {
   }
 
   // ---- app state ----------------------------------------------------------
-  const S = { papers: [], selectedId: null, filter: "all" };
+  const S = { papers: [], selectedId: null, filter: "all", matches: [] };
 
   const els = {
     plot: document.getElementById("bid-plot"),
@@ -1752,7 +1796,12 @@ body {
     // Fetch everything BEFORE touching the DOM so the build is synchronous.
     const comments = await store.getComments(p.id);
     const suggestions = await store.getSuggestions(p.id);
+    const authorships = await store.getAuthorships(p.id); // null => not set up
     if (myToken !== detailRenderToken) return;
+    // Who is a verified author? Keyed by user id (shared) or name (local).
+    const verified = new Set((authorships || []).filter((a) => a.verified).map((a) => a.userId));
+    const authorKey = (item) => (store.supportsAuth ? item.authorId : item.author);
+    const isAuthor = (item) => verified.has(authorKey(item));
 
     clear(els.side);
     els.side.appendChild(h("button", { class: "bid-back", text: "← All papers", onclick: () => selectPaper(null) }));
@@ -1769,6 +1818,11 @@ body {
       els.side.appendChild(h("p", { style: "margin:4px 0 0" }, [
         h("button", { class: "bid-linkbtn", text: "✎ Edit this submission", onclick: () => openEditPaperModal(p) }),
       ]));
+    }
+
+    if (authorships) {
+      const row = buildAuthorStatus(p.id, authorships);
+      if (row) els.side.appendChild(row);
     }
 
     // --- community position box ---
@@ -1794,6 +1848,12 @@ body {
         "Mean position from " + p.suggestionCount + " classification" + (p.suggestionCount === 1 ? "" : "s") +
         ": " + xd + " contribution, " + yd + " engagement with biology." }));
     }
+    const fromAuthors = suggestions.filter(isAuthor).length;
+    if (fromAuthors) {
+      box.appendChild(h("div", { class: "bid-hint", text:
+        "★ " + fromAuthors + " from verified author" + (fromAuthors === 1 ? "" : "s") +
+        ", counted " + BID.AUTHOR_WEIGHT + "× in the position and category totals." }));
+    }
     els.side.appendChild(box);
 
     // --- comments ---
@@ -1802,7 +1862,7 @@ body {
     const sgByComment = {};
     suggestions.forEach((s) => { if (s.commentId) sgByComment[s.commentId] = s; });
 
-    wrap.appendChild(renderCommentTree(comments, sgByComment, p.id));
+    wrap.appendChild(renderCommentTree(comments, sgByComment, p.id, isAuthor));
 
     // add root comment form
     wrap.appendChild(h("h3", { text: "Add to the discussion" }));
@@ -1818,7 +1878,7 @@ body {
     return s;
   }
 
-  function renderCommentTree(comments, sgByComment, paperId) {
+  function renderCommentTree(comments, sgByComment, paperId, isAuthor) {
     const byParent = {};
     comments.forEach((c) => {
       const k = c.parentId || "root";
@@ -1834,9 +1894,11 @@ body {
       container.appendChild(h("div", { class: "bid-empty", text: "No comments yet. Start the conversation." }));
     }
     function renderNode(c) {
-      const node = h("div", { class: "bid-comment" });
+      const byAuthor = !c.deleted && isAuthor(c);
+      const node = h("div", { class: "bid-comment" + (byAuthor ? " is-paper-author" : "") });
       node.appendChild(h("div", { class: "bid-comment-head" }, [
         h("span", { class: "bid-comment-author", text: c.author || "anonymous" }),
+        byAuthor ? h("span", { class: "bid-author-badge", title: "Verified author of this paper", text: "★ Paper author" }) : null,
         h("span", { text: "· " + fmtDate(c.createdAt) }),
       ]));
 
@@ -1955,6 +2017,80 @@ body {
     const xd = x < 0.4 ? "science-leaning" : x > 0.6 ? "engineering-leaning" : "balanced";
     const yd = y < 0.4 ? "low bio" : y > 0.66 ? "high bio" : "moderate bio";
     return xd + ", " + yd;
+  }
+
+  // ---- authorship ---------------------------------------------------------
+  // Yes / No buttons for one matched paper.
+  function authorAnswer(paperId) {
+    const msg = h("span", { class: "bid-error" });
+    const yes = h("button", { class: "bid-btn bid-btn-primary", text: "Yes, I'm an author" });
+    const no = h("button", { class: "bid-btn bid-btn-ghost", text: "No, not me" });
+    async function answer(action) {
+      yes.disabled = no.disabled = true;
+      try {
+        const status = await action();
+        if (status === "no_match" || status === "lookup_failed") throw new Error(status);
+        await refresh();
+      } catch (e) {
+        yes.disabled = no.disabled = false;
+        msg.textContent = "Could not save. Please try again.";
+      }
+    }
+    yes.addEventListener("click", () => answer(() => store.claimAuthorship(paperId)));
+    no.addEventListener("click", () => answer(() => store.declineAuthorship(paperId)));
+    return h("span", { class: "bid-author-answer" }, [yes, no, msg]);
+  }
+
+  // Banner listing every paper we think the signed-in person wrote.
+  function renderAuthorPrompts() {
+    let host = document.getElementById("bid-author-prompts");
+    if (!host) {
+      host = h("div", { id: "bid-author-prompts" });
+      els.backendNote.parentNode.insertBefore(host, els.backendNote.nextSibling);
+    }
+    clear(host);
+    S.matches.forEach((m) => {
+      host.appendChild(h("div", { class: "bid-author-prompt" }, [
+        h("span", {}, [
+          document.createTextNode("★ Are you an author of "),
+          h("button", { class: "bid-linkbtn", text: m.label, title: m.title, onclick: () => selectPaper(m.paperId) }),
+          document.createTextNode("? Your classification would count " + BID.AUTHOR_WEIGHT + "×."),
+        ]),
+        authorAnswer(m.paperId),
+      ]));
+    });
+  }
+
+  // The line on a paper's page: confirm, or change an earlier answer.
+  function buildAuthorStatus(paperId, authorships) {
+    const me = store.supportsAuth ? voterId() : currentUser();
+    if (!me || me === "anonymous") return null; // signed out
+    const mine = authorships.find((a) => a.userId === me);
+    const row = h("p", { class: "bid-author-claim" });
+    if (!mine) {
+      if (!S.matches.some((m) => m.paperId === paperId)) return null;
+      row.appendChild(h("span", { class: "bid-hint", text: "★ Are you an author of this paper? " }));
+      row.appendChild(authorAnswer(paperId));
+      return row;
+    }
+    const action = mine.verified
+      ? { text: "★ You're a verified author of this paper. ", link: "That's not me", run: () => store.declineAuthorship(paperId) }
+      : { text: "You said you're not an author of this paper. ", link: "Actually, I am", run: () => store.claimAuthorship(paperId) };
+    row.appendChild(h("span", { class: "bid-hint", text: action.text }));
+    const btn = h("button", { class: "bid-linkbtn", text: action.link });
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        const status = await action.run();
+        if (status === "no_match" || status === "lookup_failed") {
+          row.appendChild(h("span", { class: "bid-error", text: " Your sign-in name doesn't match the author list." }));
+          return;
+        }
+        await refresh();
+      } catch (e) { btn.disabled = false; row.appendChild(h("span", { class: "bid-error", text: " Could not save." })); }
+    });
+    row.appendChild(btn);
+    return row;
   }
 
   // ---- comment form -------------------------------------------------------
@@ -2095,6 +2231,11 @@ body {
       // Live duplicate check against the database right before inserting.
       const existing = store.findPaperByDoi ? await store.findPaperByDoi(doi) : null;
       if (existing) { submit.disabled = false; return setErrNode(dupNode(existing)); }
+
+      // Same title under a different (or missing) DOI is still a duplicate.
+      const squash = (t) => String(t || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+      const sameTitle = S.papers.find((p) => p.title && squash(p.title) === squash(ttl));
+      if (sameTitle) { submit.disabled = false; return setErrNode(dupNode(sameTitle)); }
 
       const yr = year.value ? Number(year.value) : null;
       const authorCount = lastLookup && lastLookup.doi === doi ? lastLookup.authorCount : null;
@@ -2263,7 +2404,8 @@ body {
   }
 
   async function refresh() {
-    S.papers = await store.getPapers();
+    [S.papers, S.matches] = await Promise.all([store.getPapers(), store.getAuthorMatches()]);
+    renderAuthorPrompts();
     renderPlot();
     renderSide();
     updateStorageNote();

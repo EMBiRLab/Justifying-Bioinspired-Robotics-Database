@@ -13,3 +13,6 @@ Thumbs.db
 # ── Python (build-standalone.py) ───────────────────────────────────────────
 __pycache__/
 *.pyc
+
+# Contribution reports contain student names — keep local
+contributions_*.csv

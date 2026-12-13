@@ -124,7 +124,7 @@ select id, 0.58, 0.7, ARRAY['mechanistic']::text[], 'seed' from p;
 
 with p as (
   insert into papers (label, year, blurb, seed, author_name)
-  values ('Asbeck et al. (2006)', 2006, 'Directional dry-adhesion climbing inspired by gecko/insect attachment.', true, 'seed')
+  values ('Kim et al. (2005)', 2005, 'SpinybotII — wall climbing with compliant microspines, inspired by insect attachment.', true, 'seed')
   returning id
 )
 insert into suggestions (paper_id, x, y, categories, author_name)
@@ -140,7 +140,7 @@ select id, 0.64, 0.74, ARRAY['mechanistic','reductionist']::text[], 'seed' from 
 
 with p as (
   insert into papers (label, year, blurb, seed, author_name)
-  values ('Lynch et al. (2002)', 2002, 'Mechanism-informed legged/limbed design.', true, 'seed')
+  values ('Lynch et al. (2022)', 2022, 'Flapping-wing actuation inspired by asynchronous insect flight muscle.', true, 'seed')
   returning id
 )
 insert into suggestions (paper_id, x, y, categories, author_name)

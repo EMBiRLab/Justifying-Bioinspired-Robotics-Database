@@ -125,16 +125,21 @@
   function decoratePaper(paper) {
     const sgs = state.suggestions.filter((s) => s.paperId === paper.id);
     const n = sgs.length;
+    const authors = new Set((state.authorships || [])
+      .filter((a) => a.paperId === paper.id && a.verified)
+      .map((a) => a.userId));
+    const weight = (s) => (authors.has(s.author) ? global.BID.AUTHOR_WEIGHT : 1);
     let position = null;
     if (n > 0) {
-      const sx = sgs.reduce((a, s) => a + clamp01(s.x), 0);
-      const sy = sgs.reduce((a, s) => a + clamp01(s.y), 0);
-      position = { x: sx / n, y: sy / n };
+      const total = sgs.reduce((a, s) => a + weight(s), 0);
+      const sx = sgs.reduce((a, s) => a + clamp01(s.x) * weight(s), 0);
+      const sy = sgs.reduce((a, s) => a + clamp01(s.y) * weight(s), 0);
+      position = { x: sx / total, y: sy / total };
     }
     const tally = {};
     sgs.forEach((s) => {
       (s.categories || []).forEach((cid) => {
-        tally[cid] = (tally[cid] || 0) + 1;
+        tally[cid] = (tally[cid] || 0) + weight(s);
       });
     });
     // Order categories by the paper.js declaration order for stable tie-breaks.
@@ -381,6 +386,17 @@
       persist();
       return defer(true);
     },
+
+    async getAuthorships(paperId) {
+      load();
+      return defer((state.authorships || [])
+        .filter((a) => a.paperId === paperId)
+        .map((a) => ({ userId: a.userId, verified: !!a.verified, declined: !!a.declined })));
+    },
+    // Authorship needs a real sign-in, so the offline build never matches.
+    async getAuthorMatches() { return defer([]); },
+    async claimAuthorship() { return defer("no_match"); },
+    async declineAuthorship() { return defer(true); },
 
     async resetToSeed() {
       state = seedState();
